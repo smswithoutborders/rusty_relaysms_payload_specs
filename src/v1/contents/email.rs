@@ -58,12 +58,20 @@ impl V1Emails {
 
 
     pub fn deserialize(data: &[u8], len_att: u16) -> Result<Arc<V1Emails>> {
+        // With a subject the header is two bytes: [LEN-SUB | I-SUB], [LEN-TO].
+        // Without one it is a single byte: [LEN-TO | I-SUB].
         let i_sub = bit_utils::is_bit_on(&data[0], 0);
-        let len_subject = bit_utils::get_bits(&data[0], 1, 7);
-        let len_to = bit_utils::get_bits(&data[1], 0, 6);
+        let (len_subject, len_to, mut current_index) = if i_sub {
+            (
+                bit_utils::get_bits(&data[0], 1, 7),
+                bit_utils::get_bits(&data[1], 0, 6),
+                2usize,
+            )
+        } else {
+            (0, bit_utils::get_bits(&data[0], 1, 7), 1usize)
+        };
 
-        let mut current_index: usize = 2;
-        let to = data[2..current_index + len_to as usize].to_vec();
+        let to = data[current_index..current_index + len_to as usize].to_vec();
         current_index += len_to as usize;
 
         let subject = if i_sub {
@@ -133,6 +141,30 @@ fn test_emails() {
         Some(attachment)
     ).unwrap();
 
+    let serialized = email.serialize().unwrap();
+    let deserialized = V1Emails::deserialize(serialized.as_slice(), LEN_ATT).unwrap();
+    assert_eq!(email, deserialized);
+}
+
+#[test]
+fn test_emails_without_subject() {
+    let to = b"example@gmail.com";
+    let body = b"hello body";
+
+    let email = V1Emails::new(to.to_vec(), body.to_vec(), None, None).unwrap();
+    let serialized = email.serialize().unwrap();
+    assert_eq!(serialized[0], (to.len() as u8) << 1);
+    assert_eq!(&serialized[1..1 + to.len()], to);
+
+    let deserialized = V1Emails::deserialize(serialized.as_slice(), 0).unwrap();
+    assert_eq!(email, deserialized);
+    assert_eq!(deserialized.get_to(), to.to_vec());
+    assert_eq!(deserialized.get_body(), body.to_vec());
+    assert_eq!(deserialized.get_subject(), None);
+
+    const LEN_ATT: u16 = 140 * 5;
+    let attachment = rand::random::<[u8; LEN_ATT as usize]>().to_vec();
+    let email = V1Emails::new(to.to_vec(), body.to_vec(), None, Some(attachment)).unwrap();
     let serialized = email.serialize().unwrap();
     let deserialized = V1Emails::deserialize(serialized.as_slice(), LEN_ATT).unwrap();
     assert_eq!(email, deserialized);
